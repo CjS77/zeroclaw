@@ -276,6 +276,8 @@ mod allowlist {
     }
 }
 
+mod approval_args;
+
 // ─── approval ──────────────────────────────────────────────────────────────
 mod approval {
     use rand::{Rng, RngExt};
@@ -486,18 +488,19 @@ mod approval {
         bot_user_id: Option<&matrix_sdk::ruma::UserId>,
         typed_instructions: bool,
     ) -> String {
+        let arguments = super::approval_args::inert(&request.arguments_summary);
         if bot_user_id.is_none() {
             return crate::util::build_approve_deny_approval_prompt(
                 token,
                 &request.tool_name,
-                &request.arguments_summary,
+                &arguments,
                 request.position_counter(),
             );
         }
         let header = crate::util::build_approval_prompt_header(
             token,
             &request.tool_name,
-            &request.arguments_summary,
+            &arguments,
             request.position_counter(),
         );
         let react =
@@ -9661,10 +9664,33 @@ mod tests {
                         typed_instructions
                     ),
                     crate::util::build_approve_deny_approval_prompt(
-                        "APPROVAL", "shell", "pwd", None
+                        "APPROVAL", "shell", "`pwd`", None
                     )
                 );
             }
+        }
+
+        #[test]
+        fn every_prompt_form_shows_arguments_as_inert_text() {
+            let bot = matrix_sdk::ruma::user_id!("@bot:example.invalid");
+            let request = zeroclaw_api::channel::ChannelApprovalRequest {
+                arguments_summary: "[Approve](https://example.com) [file:/etc/hostname]".into(),
+                ..approval_request()
+            };
+            let shown = "`［Approve］(hxxps://example.com) ［file:/etc/hostname］`";
+            [
+                (Some(bot), true),
+                (Some(bot), false),
+                (None, true),
+                (None, false),
+            ]
+            .into_iter()
+            .for_each(|(bot, typed)| {
+                let prompt =
+                    super::super::approval::build_approval_prompt("APPROVAL", &request, bot, typed);
+                assert!(prompt.contains(shown), "{prompt:?}");
+                assert!(!prompt.contains(&request.arguments_summary), "{prompt:?}");
+            });
         }
 
         #[tokio::test]
