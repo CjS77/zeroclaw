@@ -1897,6 +1897,7 @@ pub async fn run_with_capability_source(
         } else {
             Vec::new()
         };
+        let hook_runner = crate::hooks::with_embedder_hooks(None);
         // Route the per-agent tool registry through the one gated seam
         // (peripherals -> built-in filter -> MCP scope+gate -> skills), identical
         // to the behavior this path hand-rolled. `caller_allowed` carries the
@@ -2537,7 +2538,7 @@ pub async fn run_with_capability_source(
                                         approval: approval_manager.as_ref(),
                                         multimodal_config: &config.multimodal,
                                         config: Some(&config),
-                                        hooks: None,
+                                        hooks: hook_runner.as_ref(),
                                         activated_tools: activated_handle.as_ref(),
                                         model_switch_callback: None,
                                         receipt_generator: None,
@@ -3144,7 +3145,7 @@ pub async fn run_with_capability_source(
                                             approval: approval_manager.as_ref(),
                                             multimodal_config: &config.multimodal,
                                             config: Some(&config),
-                                            hooks: None,
+                                            hooks: hook_runner.as_ref(),
                                             activated_tools: activated_handle.as_ref(),
                                             model_switch_callback: None,
                                             receipt_generator: None,
