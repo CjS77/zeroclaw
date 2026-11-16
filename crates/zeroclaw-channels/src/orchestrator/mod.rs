@@ -4,6 +4,7 @@
 pub mod acp_embedded;
 #[cfg(feature = "channel-acp-server")]
 pub mod acp_server;
+pub mod chat_hooks;
 pub mod consolidation;
 mod conversation_prompts;
 pub mod media_pipeline;
@@ -19809,13 +19810,7 @@ pub async fn start_channels_with_authority(
 }
 
 fn channel_hook_runner(config: &Config) -> Option<Arc<zeroclaw_runtime::hooks::HookRunner>> {
-    if !config.hooks.enabled {
-        return None;
-    }
-    let runner = zeroclaw_runtime::hooks::HookRunner::from_root_config(config);
-    // The runner owns installed handlers; the default enabled flag alone
-    // does not mean outbound content has a hook decision to await.
-    (!runner.is_empty()).then(|| Arc::new(runner))
+    chat_hooks::chat_hook_runner(config)
 }
 
 /// Start supervised channels with an owned config snapshot and the daemon
