@@ -50351,6 +50351,7 @@ api_key = "other-key"
                 explicitly_addressed: false,
                 conversation_scope: zeroclaw_api::channel::ChannelConversationScope::Sender,
                 thread_ts: None,
+                in_reply_to: None,
                 interruption_scope_id: None,
                 attachments: vec![zeroclaw_api::media::MediaAttachment {
                     file_name: "sticker.png".to_string(),
@@ -54090,6 +54091,7 @@ This is an example JSON object for profile settings."#;
                 explicitly_addressed: false,
                 conversation_scope: zeroclaw_api::channel::ChannelConversationScope::Sender,
                 thread_ts: None,
+                in_reply_to: None,
                 interruption_scope_id: None,
                 attachments: vec![zeroclaw_api::media::MediaAttachment {
                     file_name: "route.png".to_string(),

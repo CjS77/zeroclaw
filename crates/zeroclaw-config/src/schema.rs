@@ -19253,6 +19253,23 @@ pub struct MatrixConfig {
     #[tab(Behavior)]
     #[serde(default)]
     pub mention_only: bool,
+    /// When true, an inbound event is admitted only if it was end-to-end
+    /// encrypted by a device of its sender that this client sees as
+    /// `Verified` (cross-signed by the sender's identity, which this client
+    /// has verified). Other events are dropped before anything reads them,
+    /// approval replies included. Reactions can't show which device sent
+    /// them, so they never answer an approval prompt while this is on.
+    /// Default: `false`, which admits a sender by user ID alone.
+    #[tab(Behavior)]
+    #[serde(default)]
+    pub require_verified_device: bool,
+    /// Device IDs each sender may use, keyed by Matrix user ID (e.g.
+    /// `"@alice:example.org" = ["ABCDEFGHIJ"]`). Read only when
+    /// `require_verified_device` is true. Empty (default) admits any verified
+    /// device; otherwise a sender with no entry is dropped.
+    #[tab(Behavior)]
+    #[serde(default)]
+    pub allowed_devices: HashMap<String, Vec<String>>,
     /// Optional Matrix recovery key for automatic E2EE key backup restore.
     /// When set, ZeroClaw recovers room keys and cross-signing secrets on startup.
     #[secret]
@@ -39279,6 +39296,8 @@ allowed_contacts = ["+1234567890", "user@icloud.com"]
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -39320,6 +39339,8 @@ allowed_contacts = ["+1234567890", "user@icloud.com"]
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -39518,6 +39539,8 @@ access_token = "tok"
                     stream_tool_arguments: vec![],
                     recovery_key: None,
                     mention_only: false,
+                    require_verified_device: false,
+                    allowed_devices: Default::default(),
                     password: None,
                     approval_timeout_secs: 300,
                     approval_typed_instructions: true,
@@ -50051,6 +50074,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -50103,6 +50128,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             ],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -50136,6 +50163,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -50170,6 +50199,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -50215,6 +50246,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
                 stream_tool_arguments: vec![],
                 recovery_key: None,
                 mention_only: false,
+                require_verified_device: false,
+                allowed_devices: Default::default(),
                 password: None,
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
@@ -50259,6 +50292,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
                 stream_tool_arguments: vec![],
                 recovery_key: None,
                 mention_only: false,
+                require_verified_device: false,
+                allowed_devices: Default::default(),
                 password: None,
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
@@ -50307,6 +50342,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
                 stream_reasoning: StreamReasoningMode::Status,
                 stream_tool_arguments: vec![],
                 mention_only: false,
+                require_verified_device: false,
+                allowed_devices: Default::default(),
                 recovery_key: None,
                 password: None,
                 approval_timeout_secs: 300,
@@ -50425,6 +50462,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -50470,6 +50509,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -50511,6 +50552,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             stream_tool_arguments: vec![],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
@@ -50559,6 +50602,8 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             ],
             recovery_key: None,
             mention_only: false,
+            require_verified_device: false,
+            allowed_devices: Default::default(),
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,

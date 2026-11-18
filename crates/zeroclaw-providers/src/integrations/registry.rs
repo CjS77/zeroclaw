@@ -354,6 +354,8 @@ mod tests {
                 recovery_key: None,
                 password: None,
                 mention_only: false,
+                require_verified_device: false,
+                allowed_devices: Default::default(),
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
                 reply_in_thread: true,
