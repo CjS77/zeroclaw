@@ -128,6 +128,9 @@ rooms the bot answers in. Authorize senders with a [peer group](#who-can-talk-to
 
 {{#thread-context channel="Matrix" prop="reply_in_thread" path="channels.matrix.<alias>.reply_in_thread"}}
 
+A thread's root message, and the media of a message being replied to, are
+added to the turn only when an allowed sender wrote them.
+
 ### Session scope
 
 On Matrix, `reply_in_thread` only decides where replies go. Whether each thread is a separate conversation is set by `channels.matrix.<alias>.session_scope`, and by default threads share one history per sender and room:
@@ -146,6 +149,54 @@ session_scope = "room_sender"          # default
 Edited messages belong to the conversation of the message they replace. ZeroClaw ignores an edit when it cannot fetch the replaced message, or when Matrix would treat the edit as invalid (another sender's message, an edit of an edit, or a redacted message), rather than guess its conversation. Slash commands keep working as the first message ZeroClaw sees in a thread, including after a restart: commands such as `/new` and `/stop` arrive without the root preamble, and a leading `/think:<level>` directive stays in front of it.
 
 The setting is read from live config for each message, so a change applies without a restart. Change it while the alias is idle: messages already queued or running when the change lands can finish under the previous scope, and `/stop` may not reach them. Changing the scope does not move or merge stored histories: messages land in the scope configured when they are processed, and earlier sessions stay in the session store. Switching back to `room_sender` returns thread messages to the room+sender history. Thread-scoped sessions are keyed only by room, sender, and thread root, so they rehydrate normally after a daemon restart. Their session keys are a hash of those values (`matrix_<alias>_thread_<digest>`), so two senders can never share one even when their IDs differ only in punctuation; the session's metadata records the thread root and sender.
+
+### Verified devices only
+
+The sender allowlist admits a Matrix user ID, so anyone signed in to that
+account on a new device is admitted too. To admit only devices you have
+verified, set:
+
+```toml
+[channels.matrix.mybot]
+# ...connection settings...
+require_verified_device = true
+
+# Optional: only these devices, per user.
+[channels.matrix.mybot.allowed_devices]
+"@alice:example.org" = ["ABCDEFGHIJ"]
+```
+
+With `require_verified_device = true`, an event is dropped unless it was
+encrypted by a device of its sender that the bot sees as verified:
+cross-signed by the sender's identity, which the bot's account has verified.
+Unencrypted messages are dropped. The check runs before anything else, so a
+refused device can't answer an approval prompt either. Reactions can't show
+which device sent them, so with this setting on they never answer a prompt:
+the bot adds no reactions and the prompt always shows the typed commands, even
+with `approval_typed_instructions = false`. A thread root or a
+replied-to message from a refused device is not added to the turn. Each
+dropped event is logged at INFO with the sender, device and room.
+
+When `allowed_devices` is non-empty, the device must also be listed under its
+sender's user ID. A sender with no entry is dropped. `allowed_devices` is read
+only when `require_verified_device` is true.
+
+A refused sender who is in the peer group, in an allowed room, is told why in the
+same room. Everyone in the room sees the notice, so the sender's other devices
+also show that someone tried from a refused one:
+
+| Why the event was refused | The notice says to |
+|---|---|
+| The device isn't verified, or the bot doesn't know it | Confirm the device in the Matrix app's settings |
+| The bot's account hasn't verified the sender's current identity | Ask support to verify the sender with the bot again |
+| The device is verified, but not in `allowed_devices` | Ask support to add the device, which it names |
+| The event wasn't encrypted | Write in an encrypted room |
+
+The first three also say what to do if someone else is using the account. The
+notice never quotes the refused event, and the bot sends at most one an hour for
+each sender, room and reason. An event encrypted by a user other than its sender
+gets no notice, only the log line. A notice that can't be sent is logged at WARN
+and not retried.
 
 ## 3. Token path (alternative): obtaining `access_token` and `device_id`
 
@@ -483,7 +534,7 @@ RUST_LOG=zeroclaw::channels::matrix=debug,matrix_sdk_crypto=debug zeroclaw daemo
 - Always use canonical room IDs in `allowed_rooms`: aliases are not resolved for the inbound allowlist (they are resolved only for outbound `delivery.to`).
 - **Threading:** when `channels.matrix.reply_in_thread` is `true` (default), every bot reply lives in a thread rooted at the user's message. Top-level user messages open a fresh thread; existing threads are continued. The main room timeline only carries the user-initiated messages. Tool approval prompts go in the same thread as the turn's replies, including the thread a top-level message opens.
 - **Thread root context:** the first inbound message ZeroClaw sees in any given thread is prefixed with `[Thread root from @sender]: <root body>` so the agent has the conversation that triggered the reply. Threads the bot itself started skip the preamble. Tracking is in-memory only; after a daemon restart, the next message in each active thread re-injects the preamble exactly once.
-- **Inline-reply media:** `channels.matrix.mention_only = true` makes the bot ignore naked media uploads (no text body to mention against). When the user inline-replies to such a dropped event with a question (`@bot can you see this?`), ZeroClaw walks the reply's `m.relates_to.m.in_reply_to.event_id`, fetches the parent event, and pulls its media into the current message: the agent's vision pipeline sees the image even though the original upload was filtered out.
+- **Inline-reply media:** `channels.matrix.mention_only = true` makes the bot ignore naked media uploads (no text body to mention against). When the user inline-replies to such a dropped event with a question (`@bot can you see this?`), ZeroClaw walks the reply's `m.relates_to.m.in_reply_to.event_id`, fetches the parent event, and, when an allowed sender posted it, pulls its media into the current message: the agent's vision pipeline sees the image even though the original upload was filtered out.
 - **Attachments thread alongside text:** `room.send_attachment` calls carry an `AttachmentConfig::reply(...)` with `EnforceThread::Threaded` when a thread anchor is present, so PDFs / images / voice notes land inside the bot's thread instead of the main timeline.
 - **Outbound media markers:** the agent emits `[image:url|path]`, `[file:url|path]`, `[voice:url|path]`, `[video:...]`, `[audio:...]` (and uppercase / `[document:...]` aliases) inside its reply text; ZeroClaw fetches the bytes (HTTP for `http(s)://`, local read otherwise) and uploads as the appropriate Matrix message event. **Missing or unreadable targets are non-fatal:** the channel logs a warning, drops just that marker, and appends a `(note: I couldn't deliver the file at <path>.)` line so the operator sees what was attempted instead of a silently-dropped reply.
 - **Voice messages** (MSC3245): inbound `m.audio` events carrying the `org.matrix.msc3245.voice` field are saved to `{workspace_dir}/matrix_files/` and run through the agent's configured transcription provider so the agent gets both the transcript text and the source path. Outbound voice notes upload as `m.audio` with the voice flag + zero-waveform set, so Element renders the bubble as a voice note; in an encrypted room the audio is encrypted before upload like any other attachment. See [Model Providers](../providers/overview.md) for transcription provider setup.
@@ -555,8 +606,9 @@ When a tool requires approval, the bot posts its name, argument summary, and an
 the prompt. Tap ✅ to approve that call once, 🔁 to approve it and allow the tool
 for the rest of the session, or ❌ to deny it. The Matrix sync
 listener handles reactions in plain and encrypted rooms, provided the bot can
-decrypt the event. If its own identity is unavailable, it refuses reaction
-decisions and offers only the typed path.
+decrypt the event. If its own identity is unavailable, or
+`require_verified_device` is on, it refuses reaction decisions and offers only
+the typed path.
 
 While reactions are available, the prompt shows the reaction instruction and,
 under it, the typed commands. Without them it shows only the typed commands. To
