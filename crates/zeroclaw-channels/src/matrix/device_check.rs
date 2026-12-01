@@ -13,7 +13,7 @@ use matrix_sdk::{
     deserialized_responses::{EncryptionInfo, TimelineEvent, VerificationState},
     ruma::{RoomId, UserId},
 };
-use zeroclaw_config::schema::MatrixConfig;
+use zeroclaw_config::schema::{MatrixApprovalMethod, MatrixConfig};
 
 /// Whether `config` admits an inbound event from `sender`, decrypted with `encryption_info`
 /// (`None` when the event was not encrypted). A refusal is logged with the sender, device and
@@ -44,12 +44,15 @@ pub(super) fn admits_fetched(
     })
 }
 
-/// Whether a reaction may answer an approval prompt. Clients send reactions unencrypted even in
-/// an encrypted room, and an encrypted event's relation (the emoji and the event it targets) is
-/// still cleartext, so a reaction can't show which device chose it. With the device check on,
-/// only a typed reply can answer a prompt.
+/// Whether a reaction may answer an approval prompt. Both conditions must hold:
+///
+/// - The device check is off. Clients send reactions unencrypted even in an encrypted room, and
+///   an encrypted event's relation (the emoji and the event it targets) is still cleartext, so a
+///   reaction can't show which device chose it.
+/// - `approval_method` is `reaction`. Only the method the operator chose gives one-tap answers,
+///   so every other value refuses reactions.
 pub(super) fn admits_reactions(config: &MatrixConfig) -> bool {
-    !config.require_verified_device
+    !config.require_verified_device && config.approval_method == MatrixApprovalMethod::Reaction
 }
 
 fn admits(

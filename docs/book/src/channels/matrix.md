@@ -145,17 +145,27 @@ require_verified_device = true
 With `require_verified_device = true`, an event is dropped unless it was
 encrypted by a device of its sender that the bot sees as verified:
 cross-signed by the sender's identity, which the bot's account has verified.
+This needs the bot's own cross-signing identity to be verified on its current
+device. Otherwise no sender counts as verified, and every event is dropped. With
+`recovery_key` set, a successful recovery at startup does this (see the
+cross-signing notes in [Operational notes](#7-operational-notes)).
 Unencrypted messages are dropped. The check runs before anything else, so a
 refused device can't answer an approval prompt either. Reactions can't show
-which device sent them, so with this setting on they never answer a prompt:
-the bot adds no reactions and the prompt always shows the typed commands, even
-with `approval_typed_instructions = false`. A thread root or a
-replied-to message from a refused device is not added to the turn. Each
-dropped event is logged at INFO with the sender, device and room.
+which device sent them, so with this setting on they never answer a prompt, and
+the bot adds no approval reactions. With the default
+`approval_method = "reaction"`, that leaves only typed replies, and the prompt
+always shows the typed commands, even with `approval_typed_instructions = false`.
+A thread root or a replied-to message from a refused device is not added to the
+turn. Each dropped event is logged at INFO with the sender, device and room.
 
 When `allowed_devices` is non-empty, the device must also be listed under its
 sender's user ID. A sender with no entry is dropped. `allowed_devices` is read
 only when `require_verified_device` is true.
+
+With the check on, `approval_method = "poll"` is the one-tap option for approval
+prompts. It is a separate setting, and this check doesn't turn it on. Read
+[Tool approval over chat](#tool-approval-over-chat-approval_method-approval_timeout_secs-approval_typed_instructions)
+before choosing it.
 
 ## 3. Token path (alternative): obtaining `access_token` and `device_id`
 
@@ -541,22 +551,140 @@ When **`recover()` itself fails** (typically `MAC check for the secret storage k
 
 If `password` + `user_id` aren't configured, auto-recovery can't run: the channel bails with an actionable error pointing at the two choices: configure them, or `rm -rf ~/.zeroclaw/state/matrix/` manually.
 
-## Tool approval over chat (`approval_timeout_secs`, `approval_typed_instructions`)
+## Tool approval over chat (`approval_method`, `approval_timeout_secs`, `approval_typed_instructions`)
 
-When a tool requires approval, the bot posts its name, argument summary, and an
-8-character token into the requesting room. It adds ✅, 🔁 and ❌ reactions to
-the prompt. Tap ✅ to approve that call once, 🔁 to approve it and allow the tool
-for the rest of the session, or ❌ to deny it. The Matrix sync
-listener handles reactions in plain and encrypted rooms, provided the bot can
-decrypt the event. If its own identity is unavailable, or
-`require_verified_device` is on, it refuses reaction decisions and offers only
-the typed path.
+When a tool requires approval, the bot posts a prompt into the requesting room
+with the tool's name, a summary of its arguments and an 8-character token. The
+summary shortens long values and redacts values whose names look secret, so it
+may not show the full raw arguments.
 
-While reactions are available, the prompt shows the reaction instruction and,
-under it, the typed commands. Without them it shows only the typed commands. To
-show only the reaction instruction, set `approval_typed_instructions = false` on
-the alias; the default is `true`. Typed replies work either way; reply with the
-token from the prompt's heading, for example:
+`approval_method` chooses how people can answer, besides typing a reply. Typed
+replies work with every method. Each alias has its own setting:
+
+- **`reaction`** (default): the bot adds ✅, 🔁 and ❌ reactions to a text prompt,
+  and people tap one to answer.
+- **`poll`**: the prompt is a Matrix poll with **Approve**, **Always** and
+  **Deny**, and people vote for one to answer.
+- **`typed_only`**: the bot posts a text prompt, and only typed replies answer it.
+
+Only the chosen method works: with `poll` or `typed_only`, reactions never answer
+a prompt. The device check, `require_verified_device`
+([Verified devices only](#verified-devices-only)), is a separate setting. Neither
+setting turns the other on. Together, they decide what can answer a prompt:
+
+| `approval_method` | Device check off (default) | Device check on |
+|---|---|---|
+| `typed_only` | Typed replies | Typed replies from admitted devices |
+| `reaction` (default) | Reactions and typed replies | Typed replies from admitted devices; reactions are refused |
+| `poll` | Votes and typed replies | Votes and typed replies from admitted devices |
+
+An admitted device is one the bot sees as verified. If `allowed_devices` is not
+empty, the device must also be listed there under its sender.
+
+The rest of this section assumes that a Matrix message started the turn and that
+the agent's risk profile has no `approval_route`. A route can send prompts to a
+different channel or room and shorten the wait. When a prompt goes to a Matrix
+alias, that alias's approval method, device check, peer group and allowed rooms
+decide who can answer. Its `on_no_approver` setting
+decides what happens if nobody there answers or the prompt can't be posted. See
+[Cross-channel approval routing](../security/autonomy.md#cross-channel-approval-routing).
+
+### Choosing a method
+
+| Method | Choose it when | Downsides |
+|---|---|---|
+| `typed_only` | You want every answer typed on purpose, or your app doesn't handle reactions or polls well | Each answer means typing the 8-character token and a command |
+| `reaction` | You want to answer by tapping a reaction, and don't need to check which device answered | Matrix clients send reactions unencrypted, even in encrypted rooms. The homeserver of every user in the room can see them, and they can't show which device sent them, so with the device check on only typed replies work |
+| `poll` | You want a one-tap option with the device check on, or votes that can be encrypted in an encrypted room (ZeroClaw requires encrypted votes only with the check on) | Your app must support polls and send the [vote type ZeroClaw accepts](#polls). Each approval adds a poll to the room. If the poll's question would be over 1,000 characters, the call is denied without asking anyone |
+
+### Polls
+
+> [!WARNING]
+> **`poll` alone doesn't check the device.** To check it, use an encrypted room
+> **and** set `require_verified_device = true`. With the check off, a vote doesn't
+> prove which device sent it, even in an encrypted room. Each option has a random
+> answer ID, and a vote names one. With the check off, who can see these IDs
+> depends on the room:
+>
+> - **Encrypted room:** any device that can decrypt the poll.
+> - **Unencrypted room:** any device that can read the poll, and the homeserver
+>   of every user in the room.
+
+This example uses polls with the device check. It also needs an encrypted room:
+with the check on, unencrypted votes and typed replies are refused. The bot's own
+cross-signing identity must be verified on its current device, the bot's account
+must have verified each operator's identity, and each operator must have
+cross-signed their own device (see
+[Verified devices only](#verified-devices-only)).
+
+```toml
+[channels.matrix.mybot]
+enabled = true
+homeserver = "https://matrix.example.org"
+user_id = "@zeroclaw:example.org"
+# ...password, recovery_key and any other settings...
+require_verified_device = true
+approval_method = "poll"
+approval_typed_instructions = true # the default
+```
+
+**Test polls in every operator's app before choosing `poll`.** Approval polls have
+not been tested in any phone app or other real Matrix app. In the room and with
+the device check setting you plan to use, check that each operator can read the
+question, and that one tap on an option answers the prompt. ZeroClaw accepts only
+`org.matrix.msc3381.poll.response` votes, so the app must send that type. Votes
+sent as `m.poll.response` are ignored. ZeroClaw can't tell which apps support
+polls, and never switches methods by itself. If anyone might need to type an
+answer, keep `approval_typed_instructions = true`.
+
+**Length limit.** A poll's question can have at most 1,000 Unicode characters.
+This counts everything above the options: the heading, token, tool name,
+arguments summary and any typed commands. If the question would be longer, no
+poll is posted and the call is denied without asking anyone. ZeroClaw logs
+`Channel approval request failed` at `WARN`, with the question's length and the
+limit. It never shortens the question to fit. The limit is ZeroClaw's own, and
+doesn't mean that 1,000 characters are readable on every phone.
+
+If a poll can't be sent, the call is also denied and a warning is logged.
+ZeroClaw doesn't post a text prompt instead.
+
+**Votes.** The first valid answer wins, so changing a vote afterwards does
+nothing. If a vote never arrives or can't be decrypted, the call stays pending
+until someone answers it another way or it times out.
+
+**Closing.** The bot closes the poll after an answer or a timeout. If it can't, it
+logs `matrix: failed to close approval poll` at `WARN`, and the result doesn't
+change. If the request is cancelled or ZeroClaw restarts before the poll is
+closed, the poll can stay open. Votes in it do nothing, because a restart forgets
+pending approvals and a cancelled request can't be answered. If sending reports
+an error but the poll still appears, it stays open too, and votes in it do
+nothing.
+
+### Reactions
+
+Reactions answer prompts only with `approval_method = "reaction"` and the device
+check off. Everything else here applies only to that combination.
+
+Tap ✅ to approve the call once, 🔁 for [Always](#always), or ❌ to deny it. The
+bot accepts reactions in plain and encrypted rooms, provided it can read the
+event. If it doesn't know its own user ID, it refuses reactions and offers only
+typed replies.
+
+A reaction added before the bot's own reactions appear also counts. Once it knows
+the prompt's event ID, the bot looks for reactions already on the prompt and
+checks them the same way as new ones. This catch-up is best-effort: if it fails,
+a warning is logged, and typed replies remain available.
+
+If the bot can't add a reaction, it logs `matrix: failed to seed approval
+reaction` at `WARN`, and typed replies still work. With
+`approval_typed_instructions = false`, it also posts the typed commands in a
+follow-up message.
+
+Removing a reaction doesn't retract an answer.
+
+### Typed replies
+
+Reply with the token from the prompt's heading and a command, for example:
 
 ```text
 ABCD2345 approve
@@ -564,29 +692,39 @@ ABCD2345 deny
 ABCD2345 always
 ```
 
-`always` and 🔁 grant a session-scoped allowance rather than permission for one
-call.
+`approval_typed_instructions` (default `true`) controls whether a prompt shows
+these commands when there is another way to answer. Typed replies work either way:
 
-Both paths require the sender to belong to the alias's peer group and the answer
-to arrive in the prompt's room, which must pass `allowed_rooms`. The token is a
-correlator, not a secret. Everyone in the room can read the tool arguments, so
-choose room membership accordingly. The bot ignores its own seeded reactions.
+| Prompt | `true` | `false` |
+|---|---|---|
+| `typed_only`, or `reaction` with the device check on or when the bot doesn't know its own user ID | Shows the commands | Still shows the commands |
+| `reaction` with the device check off | Shows the reaction instruction, then the commands | Shows only the reaction instruction. The commands follow in a separate message if a reaction can't be added |
+| `poll`, with the device check on or off | Shows the commands in the question | Leaves out the commands, with no follow-up message |
 
-A reaction added before the bot's own reactions appear also counts. After binding the
-prompt's event ID, the bot checks its existing annotation relations using the
-same authorization rules as live reactions. This catch-up is best-effort; a
-homeserver failure logs a warning, and typed replies remain available.
+### Always
 
-The first valid decision wins. Removing a reaction does not retract a decision.
-Resolution, timeout, and cancellation remove the prompt binding, so late taps do
-nothing. `approval_timeout_secs` defaults to 300 seconds; values below 1 use a
-one-second timeout. A timeout denies the request on the runtime's authority.
+An **Always** vote, 🔁 and a typed `always` all mean the same thing. They approve
+the call, and later calls to that tool, whatever their arguments, for the rest of
+the current turn. The next turn starts with no such approvals.
 
-If placing a reaction fails, the bot logs `matrix: failed to seed approval
-reaction` at `WARN`; typed replies continue to work. When
-`approval_typed_instructions = false`, the bot also posts the typed commands in
-a follow-up message. To roll back, run the previous build; typed approvals
-retain the same commands.
+Tools covered by `always_ask` in the agent's risk profile still prompt every
+time, even in the same turn. For them, Always does the same as Approve.
+
+### Who can answer, and for how long
+
+These rules apply to every method:
+
+- The sender must belong to the alias's peer group. The answer must arrive in the
+  prompt's room, which must pass `allowed_rooms`. With the device check on, the
+  answer must also come from an admitted device.
+- The token is a correlator, not a secret. Everyone in the room can read the
+  arguments shown in the prompt, so choose room membership accordingly.
+- The bot ignores its own reactions and votes.
+- The first valid answer wins. After an answer, a timeout or a cancellation, a
+  late reaction, vote or typed reply can't change the result.
+- `approval_timeout_secs` defaults to 300 seconds. Values below 1 use a one-second
+  timeout. A timeout denies the request on the runtime's authority, not as an
+  operator's decision.
 
 ## See also
 
