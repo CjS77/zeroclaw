@@ -17946,6 +17946,22 @@ pub enum MatrixStreamMode {
     MultiMessage,
 }
 
+/// How operators can answer Matrix approval prompts. Typed replies always work.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, zeroclaw_macros::ConfigEnum,
+)]
+#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MatrixApprovalMethod {
+    /// Only typed replies answer a prompt.
+    TypedOnly,
+    /// Default. Reactions also answer a prompt, unless `require_verified_device` is on.
+    #[default]
+    Reaction,
+    /// Each prompt is a poll, and votes in it also answer the prompt. Reactions never do.
+    Poll,
+}
+
 /// Matrix single-message reasoning visibility.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, zeroclaw_macros::ConfigEnum,
@@ -19289,14 +19305,24 @@ pub struct MatrixConfig {
     #[tab(Behavior)]
     #[serde(default = "default_channel_approval_timeout_secs")]
     pub approval_timeout_secs: u64,
-    /// When true (default), approval prompts that offer reactions also show
+    /// When true (default), approval polls and reaction prompts also show
     /// the typed `<TOKEN> approve` / `<TOKEN> deny` / `<TOKEN> always`
-    /// commands. When false, they show only the reaction instruction, and the
+    /// commands. When false, both leave them out; for a reaction prompt, the
     /// typed commands follow in a separate message if any reaction cannot be
     /// added. Typed replies are accepted either way.
     #[tab(Behavior)]
     #[serde(default = "default_true")]
     pub approval_typed_instructions: bool,
+    /// How operators can answer approval prompts, besides typed replies.
+    /// `reaction` (default) also accepts reactions; `poll` posts each prompt
+    /// as a poll and also accepts votes; `typed_only` accepts nothing else.
+    /// The device check (`require_verified_device`) is separate and applies
+    /// to every method. When on, it admits votes and typed replies only from
+    /// verified devices and refuses reactions, so `reaction` leaves only
+    /// typed replies.
+    #[tab(Behavior)]
+    #[serde(default)]
+    pub approval_method: MatrixApprovalMethod,
     /// When true (default), replies are sent as thread replies. Starts a new thread from the
     /// incoming message when none exists. When false, only continues existing threads.
     #[tab(Behavior)]
@@ -39301,6 +39327,7 @@ allowed_contacts = ["+1234567890", "user@icloud.com"]
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -39344,6 +39371,7 @@ allowed_contacts = ["+1234567890", "user@icloud.com"]
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -39544,6 +39572,7 @@ access_token = "tok"
                     password: None,
                     approval_timeout_secs: 300,
                     approval_typed_instructions: true,
+                    approval_method: MatrixApprovalMethod::default(),
                     reply_in_thread: true,
                     ack_reactions: Some(true),
                     excluded_tools: vec![],
@@ -50079,6 +50108,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -50133,6 +50163,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -50168,6 +50199,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -50204,6 +50236,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -50251,6 +50284,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
                 password: None,
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
+                approval_method: MatrixApprovalMethod::default(),
                 reply_in_thread: true,
                 ack_reactions: Some(true),
                 excluded_tools: vec![],
@@ -50297,6 +50331,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
                 password: None,
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
+                approval_method: MatrixApprovalMethod::default(),
                 reply_in_thread: true,
                 ack_reactions: Some(true),
                 excluded_tools: vec![],
@@ -50348,6 +50383,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
                 password: None,
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
+                approval_method: MatrixApprovalMethod::default(),
                 reply_in_thread: true,
                 ack_reactions: Some(true),
                 excluded_tools: vec![],
@@ -50467,6 +50503,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -50514,6 +50551,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -50557,6 +50595,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
@@ -50607,6 +50646,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
             password: None,
             approval_timeout_secs: 300,
             approval_typed_instructions: true,
+            approval_method: MatrixApprovalMethod::default(),
             reply_in_thread: true,
             ack_reactions: Some(true),
             excluded_tools: vec![],
