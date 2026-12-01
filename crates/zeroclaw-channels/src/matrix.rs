@@ -253,6 +253,9 @@ mod allowlist {
 }
 
 mod approval_args;
+#[cfg(test)]
+mod approval_method_tests;
+mod approval_poll;
 mod device_check;
 #[cfg(test)]
 mod inbound_trust_tests;
@@ -282,6 +285,7 @@ mod approval {
     #[derive(Default)]
     pub(super) struct State {
         pub pending: HashMap<String, Pending>,
+        pub answer_ids: super::approval_poll::AnswerIds,
         retired: VecDeque<String>,
     }
 
@@ -521,7 +525,7 @@ mod approval {
         } else if !super::allowlist::room_allowed_static(policy.allowed_rooms, room_id) {
             Some("room_not_allowed")
         } else if !policy.reactions_admitted {
-            Some("device_unverifiable")
+            Some("reactions_not_admitted")
         } else {
             None
         };
@@ -2543,7 +2547,7 @@ mod inbound {
     pub(super) fn register_event_handlers(
         client: &Client,
         ctx: &HandlerCtx,
-    ) -> [matrix_sdk::event_handler::EventHandlerDropGuard; 4] {
+    ) -> [matrix_sdk::event_handler::EventHandlerDropGuard; 5] {
         let handler_ctx = ctx.clone();
         let message_handler = client.add_event_handler(
             move |ev: OriginalSyncRoomMessageEvent,
@@ -2626,7 +2630,13 @@ mod inbound {
             });
         let invite_guard = client.event_handler_drop_guard(invite_handler);
 
-        [message_guard, encrypted_guard, reaction_guard, invite_guard]
+        [
+            message_guard,
+            encrypted_guard,
+            reaction_guard,
+            invite_guard,
+            super::approval_poll::add_vote_handler(client, ctx),
+        ]
     }
 
     pub(super) async fn run_sync_loop(client: Client, ctx: HandlerCtx) -> anyhow::Result<()> {
@@ -6247,7 +6257,13 @@ impl Channel for MatrixChannel {
         );
 
         let send_msg = approval::build_prompt_message(prompt, recipient);
-        let event_id = match outbound::send(&self.outbox(client), &send_msg).await {
+        let sent = if approval_poll::enabled(&self.config) {
+            self.post_approval_poll(client, &room_id, &token, &registration, request)
+                .await
+        } else {
+            outbound::send(&self.outbox(client), &send_msg).await
+        };
+        let event_id = match sent {
             Ok(event_id) => event_id,
             Err(e) => {
                 guard.remove().await;
@@ -6289,6 +6305,8 @@ impl Channel for MatrixChannel {
             }
         })
         .await;
+        let answer = result.as_ref().ok().and_then(|reply| reply.as_ref().ok());
+        self.close_approval_poll(client, room_id, event_id, answer);
         // Only the first arm is an operator decision; the other two are the
         // runtime denying because nobody replied, and must say so.
         match result {
@@ -12855,6 +12873,7 @@ mod tests {
                 password: password.map(String::from),
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
+                approval_method: Default::default(),
                 reply_in_thread: true,
                 ack_reactions: Some(true),
                 excluded_tools: vec![],

@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
-use matrix_sdk::Room;
 use matrix_sdk::deserialized_responses::{
     AlgorithmInfo, EncryptionInfo, VerificationLevel, VerificationState,
 };
@@ -16,6 +16,7 @@ use matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent;
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{RoomId, owned_device_id, owned_user_id, room_id, user_id};
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use matrix_sdk::{Client, Room};
 use matrix_sdk_test::JoinedRoomBuilder;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock, mpsc, oneshot};
 use wiremock::matchers::{method, path_regex};
@@ -23,36 +24,50 @@ use wiremock::{Mock, ResponseTemplate};
 use zeroclaw_api::channel::{
     Channel, ChannelApprovalRequest, ChannelApprovalResponse, ChannelMessage,
 };
-use zeroclaw_config::schema::MatrixConfig;
+use zeroclaw_config::schema::{MatrixApprovalMethod, MatrixConfig};
 
 use super::inbound::{HandlerCtx, handle_message_for_test, register_event_handlers};
 
-const ALICE: &str = "@alice:localhost";
-const BOT: &str = "@bot:localhost";
-const TOKEN: &str = "ABCDEFGH";
-const PROMPT: &str = "$prompt:localhost";
+pub(super) const ALICE: &str = "@alice:localhost";
+pub(super) const BOT: &str = "@bot:localhost";
+pub(super) const TOKEN: &str = "ABCDEFGH";
+pub(super) const PROMPT: &str = "$prompt:localhost";
 
-fn test_room() -> &'static RoomId {
+pub(super) fn test_room() -> &'static RoomId {
     room_id!("!room:localhost")
 }
 
-struct Harness {
-    matrix: MatrixMockServer,
-    room: Room,
-    ctx: HandlerCtx,
+pub(super) struct Harness {
+    pub(super) matrix: MatrixMockServer,
+    pub(super) room: Room,
+    pub(super) ctx: HandlerCtx,
     rx: mpsc::Receiver<ChannelMessage>,
+    state_dir: tempfile::TempDir,
 }
 
 impl Harness {
     async fn new(require_verified_device: bool) -> Self {
-        let matrix = MatrixMockServer::new().await;
-        let client = matrix.client_builder().build().await;
-        let room = matrix.sync_joined_room(&client, test_room()).await;
-        let (tx, rx) = mpsc::channel(4);
-        let config = MatrixConfig {
+        Self::with_config(MatrixConfig {
             require_verified_device,
             ..MatrixConfig::default()
-        };
+        })
+        .await
+    }
+
+    pub(super) async fn with_config(config: MatrixConfig) -> Self {
+        let matrix = MatrixMockServer::new().await;
+        let client = matrix.client_builder().build().await;
+        Self::with_client(matrix, &client, config).await
+    }
+
+    /// A harness for a bot that uses `client`, which is logged in to `matrix`.
+    pub(super) async fn with_client(
+        matrix: MatrixMockServer,
+        client: &Client,
+        config: MatrixConfig,
+    ) -> Self {
+        let room = matrix.sync_joined_room(client, test_room()).await;
+        let (tx, rx) = mpsc::channel(4);
         let ctx = HandlerCtx {
             config: Arc::new(config),
             alias: "test".to_string(),
@@ -72,10 +87,37 @@ impl Harness {
             room,
             ctx,
             rx,
+            state_dir: tempfile::tempdir().expect("state dir"),
         }
     }
 
-    async fn handle(&self, event: serde_json::Value, encryption_info: Option<EncryptionInfo>) {
+    /// A channel with the same config, client and pending approvals as the handlers.
+    pub(super) fn channel(&self) -> super::MatrixChannel {
+        let config = MatrixConfig {
+            homeserver: self.matrix.server().uri(),
+            access_token: Some("test-token".to_string()),
+            ..(*self.ctx.config).clone()
+        };
+        let mut channel = super::MatrixChannel::new(
+            config,
+            "test",
+            Arc::clone(&self.ctx.peer_resolver),
+            self.state_dir.path().to_path_buf(),
+        )
+        .expect("channel");
+        channel
+            .client
+            .set(self.room.client())
+            .expect("client is unset");
+        channel.pending_approvals = Arc::clone(&self.ctx.pending_approvals);
+        channel
+    }
+
+    pub(super) async fn handle(
+        &self,
+        event: serde_json::Value,
+        encryption_info: Option<EncryptionInfo>,
+    ) {
         let ev: OriginalSyncRoomMessageEvent =
             serde_json::from_value(event.clone()).expect("room message event");
         let raw = RawEvent(Raw::new(&event).expect("raw event").into_json());
@@ -90,16 +132,16 @@ impl Harness {
         .expect("handler accepts the event");
     }
 
-    fn forwarded(&mut self) -> Option<ChannelMessage> {
+    pub(super) fn forwarded(&mut self) -> Option<ChannelMessage> {
         self.rx.try_recv().ok()
     }
 }
 
-fn verified_alice() -> EncryptionInfo {
+pub(super) fn verified_alice() -> EncryptionInfo {
     encryption_info(VerificationState::Verified)
 }
 
-fn encryption_info(verification_state: VerificationState) -> EncryptionInfo {
+pub(super) fn encryption_info(verification_state: VerificationState) -> EncryptionInfo {
     EncryptionInfo {
         sender: owned_user_id!("@alice:localhost"),
         sender_device: Some(owned_device_id!("ALICEPHONE")),
@@ -113,7 +155,7 @@ fn encryption_info(verification_state: VerificationState) -> EncryptionInfo {
     }
 }
 
-fn text_event(
+pub(super) fn text_event(
     event_id: &str,
     body: &str,
     relates_to: Option<serde_json::Value>,
@@ -131,7 +173,7 @@ fn text_event(
     })
 }
 
-fn sent_by(sender: &str, mut event: serde_json::Value) -> serde_json::Value {
+pub(super) fn sent_by(sender: &str, mut event: serde_json::Value) -> serde_json::Value {
     event["sender"] = serde_json::json!(sender);
     event
 }
@@ -150,7 +192,7 @@ async fn mount_room_event(matrix: &MatrixMockServer, event: serde_json::Value) {
         .await;
 }
 
-async fn pend_approval(harness: &Harness) -> oneshot::Receiver<ChannelApprovalResponse> {
+pub(super) async fn pend_approval(harness: &Harness) -> oneshot::Receiver<ChannelApprovalResponse> {
     let (sender, receiver) = oneshot::channel();
     let pending = super::approval::Pending {
         sender,
@@ -253,14 +295,16 @@ async fn a_verified_devices_approval_reply_resolves_the_approval() {
     );
 }
 
-/// Delivers Alice's ✅ on the pending prompt through the sync handler, and returns the decision
-/// it made, if any.
-async fn live_reaction(require_verified_device: bool) -> Option<ChannelApprovalResponse> {
-    let harness = Harness::new(require_verified_device).await;
-    let mut decision = pend_approval(&harness).await;
+/// Delivers `reaction` on a pending prompt through the sync handler, and returns the decision it
+/// made, if any.
+pub(super) async fn live_reaction(
+    harness: &Harness,
+    reaction: serde_json::Value,
+) -> Option<ChannelApprovalResponse> {
+    let mut decision = pend_approval(harness).await;
     let client = harness.room.client();
     let _guards = register_event_handlers(&client, &harness.ctx);
-    let timeline: Raw<AnySyncTimelineEvent> = Raw::new(&approving_reaction())
+    let timeline: Raw<AnySyncTimelineEvent> = Raw::new(&reaction)
         .expect("reaction event")
         .cast_unchecked();
     let update = JoinedRoomBuilder::new(test_room()).add_timeline_event(timeline);
@@ -268,7 +312,8 @@ async fn live_reaction(require_verified_device: bool) -> Option<ChannelApprovalR
     decision.try_recv().ok()
 }
 
-fn approving_reaction() -> serde_json::Value {
+/// Alice's ✅ on the pending prompt.
+pub(super) fn approving_reaction() -> serde_json::Value {
     serde_json::json!({
         "type": "m.reaction",
         "event_id": "$reaction:localhost",
@@ -283,21 +328,23 @@ fn approving_reaction() -> serde_json::Value {
 
 #[tokio::test]
 async fn a_reaction_resolves_nothing_when_verified_devices_are_required() {
-    assert_eq!(live_reaction(true).await, None);
+    assert_eq!(
+        live_reaction(&Harness::new(true).await, approving_reaction()).await,
+        None
+    );
 }
 
 #[tokio::test]
 async fn a_reaction_resolves_the_approval_by_default() {
     assert_eq!(
-        live_reaction(false).await,
+        live_reaction(&Harness::new(false).await, approving_reaction()).await,
         Some(ChannelApprovalResponse::Approve)
     );
 }
 
 /// Catch-up reads reactions already on the prompt, so it must refuse them as the sync handler does.
-async fn caught_up_reaction(require_verified_device: bool) -> Option<ChannelApprovalResponse> {
-    let harness = Harness::new(require_verified_device).await;
-    let mut decision = pend_approval(&harness).await;
+pub(super) async fn caught_up_reaction(harness: &Harness) -> Option<ChannelApprovalResponse> {
+    let mut decision = pend_approval(harness).await;
     Mock::given(method("GET"))
         .and(path_regex("/relations/"))
         .respond_with(
@@ -321,56 +368,135 @@ async fn caught_up_reaction(require_verified_device: bool) -> Option<ChannelAppr
 
 #[tokio::test]
 async fn catch_up_honours_reactions_only_without_the_device_check() {
-    assert_eq!(caught_up_reaction(true).await, None);
+    assert_eq!(caught_up_reaction(&Harness::new(true).await).await, None);
     assert_eq!(
-        caught_up_reaction(false).await,
+        caught_up_reaction(&Harness::new(false).await).await,
         Some(ChannelApprovalResponse::Approve)
     );
 }
 
-#[tokio::test]
-async fn a_prompt_offers_only_typed_commands_when_verified_devices_are_required() {
-    let matrix = MatrixMockServer::new().await;
-    let client = matrix.client_builder().build().await;
-    matrix.mock_room_state_encryption().plain().mount().await;
-    matrix.sync_joined_room(&client, test_room()).await;
-    Mock::given(method("PUT"))
-        .and(path_regex("/send/m.room.message/"))
+/// How long a test waits for something that must happen. Only a failing test waits this long.
+pub(super) const LIMIT: Duration = Duration::from_secs(30);
+
+/// Checks `condition` until it holds.
+pub(super) async fn wait_until(mut condition: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(LIMIT, async {
+        while !condition().await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the condition holds in time");
+}
+
+/// Answers each `event_type` event the bot sends with `event_id`, and expects `count` of them if
+/// given.
+async fn mount_send(
+    matrix: &MatrixMockServer,
+    event_type: &str,
+    event_id: &str,
+    count: Option<u64>,
+) {
+    let mock = Mock::given(method("PUT"))
+        .and(path_regex(format!("/send/{event_type}/")))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "event_id": PROMPT })),
-        )
-        .expect(1)
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "event_id": event_id })),
+        );
+    match count {
+        Some(count) => mock.expect(count),
+        None => mock,
+    }
+    .mount(matrix.server())
+    .await;
+}
+
+/// Sends an approval prompt from a channel set up with `config`, approves it once the homeserver
+/// has received the prompt and, if it `offers_reactions`, everything sent with it, and returns
+/// every request the homeserver received.
+pub(super) async fn prompt_requests(
+    config: MatrixConfig,
+    offers_reactions: bool,
+) -> Vec<wiremock::Request> {
+    let harness = Harness::with_config(config).await;
+    let matrix = &harness.matrix;
+    matrix.mock_room_state_encryption().plain().mount().await;
+    let polls = u64::from(harness.ctx.config.approval_method == MatrixApprovalMethod::Poll);
+    mount_send(matrix, "m.room.message", PROMPT, Some(1 - polls)).await;
+    mount_send(matrix, "org.matrix.msc3381.poll.start", PROMPT, Some(polls)).await;
+    mount_send(
+        matrix,
+        "org.matrix.msc3381.poll.end",
+        "$end:localhost",
+        None,
+    )
+    .await;
+    mount_send(matrix, "m.reaction", "$seed:localhost", None).await;
+    Mock::given(method("GET"))
+        .and(path_regex("/relations/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "chunk": [] })))
         .mount(matrix.server())
         .await;
-    let workspace = tempfile::tempdir().expect("workspace");
-    let config = MatrixConfig {
-        homeserver: matrix.server().uri(),
-        access_token: Some("test-token".to_string()),
-        approval_timeout_secs: 1,
-        approval_typed_instructions: false,
-        require_verified_device: true,
-        ..MatrixConfig::default()
-    };
-    let channel = super::MatrixChannel::new(
-        config,
-        "test",
-        Arc::new(|| vec![ALICE.to_string()]),
-        workspace.path().to_path_buf(),
-    )
-    .expect("channel");
-    channel.client.set(client).expect("client is unset");
+    let channel = harness.channel();
     let request = ChannelApprovalRequest {
         tool_name: "shell".to_string(),
         arguments_summary: "pwd".to_string(),
         raw_arguments: None,
         position: None,
     };
-    channel
-        .request_approval_attributed(test_room().as_str(), &request)
-        .await
-        .expect("the prompt is sent");
+    let (result, ()) = tokio::join!(
+        channel.request_approval_attributed(test_room().as_str(), &request),
+        approve_once_sent(&harness, offers_reactions),
+    );
+    let answer = result.expect("the prompt is sent").expect("an answer");
+    assert_eq!(answer.response, ChannelApprovalResponse::Approve);
+    matrix.server().received_requests().await.expect("recorded")
+}
 
-    let requests = matrix.server().received_requests().await.expect("recorded");
+/// Approves the one pending call, as [`prompt_requests`] describes.
+async fn approve_once_sent(harness: &Harness, offers_reactions: bool) {
+    let approvals = &harness.ctx.pending_approvals;
+    wait_until(async || {
+        let approvals = approvals.lock().await;
+        approvals
+            .pending
+            .values()
+            .any(|call| call.message_id.is_some())
+    })
+    .await;
+    if offers_reactions {
+        wait_until(async || {
+            let requests = harness.matrix.server().received_requests().await;
+            let requests = requests.expect("recorded");
+            let received = |path: &str| {
+                requests
+                    .iter()
+                    .filter(|request| request.url.path().contains(path))
+                    .count()
+            };
+            received("/send/m.reaction/") >= 3 && received("/relations/") >= 1
+        })
+        .await;
+    }
+    // Reactions are offered as soon as the prompt is bound, so any that weren't expected reach the
+    // homeserver before these syncs do.
+    let client = harness.room.client();
+    harness.matrix.sync_joined_room(&client, test_room()).await;
+    harness.matrix.sync_joined_room(&client, test_room()).await;
+    let mut approvals = approvals.lock().await;
+    let token = approvals.pending.keys().next().expect("pending").clone();
+    let room = test_room().as_str();
+    let outcome = approvals.resolve(&token, ChannelApprovalResponse::Approve, true, room);
+    assert_eq!(outcome, crate::util::PendingApprovalResolution::Resolved);
+}
+
+#[tokio::test]
+async fn a_prompt_offers_only_typed_commands_when_verified_devices_are_required() {
+    let config = MatrixConfig {
+        approval_typed_instructions: false,
+        require_verified_device: true,
+        ..MatrixConfig::default()
+    };
+    let requests = prompt_requests(config, false).await;
     let sent = |path: &str| requests.iter().find(|r| r.url.path().contains(path));
     let prompt = sent("/send/m.room.message/").expect("a prompt");
     let prompt = String::from_utf8_lossy(&prompt.body);

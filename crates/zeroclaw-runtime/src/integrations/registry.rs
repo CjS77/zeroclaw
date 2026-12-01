@@ -351,6 +351,7 @@ mod tests {
                 allowed_devices: Default::default(),
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
+                approval_method: Default::default(),
                 reply_in_thread: true,
                 ack_reactions: Some(true),
                 excluded_tools: vec![],
