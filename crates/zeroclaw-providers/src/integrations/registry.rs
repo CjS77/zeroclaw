@@ -365,6 +365,7 @@ mod tests {
                 allowed_devices: Default::default(),
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
+                approval_method: Default::default(),
                 reply_in_thread: true,
                 session_scope: zeroclaw_config::schema::MatrixSessionScope::default(),
                 ack_reactions: Some(true),

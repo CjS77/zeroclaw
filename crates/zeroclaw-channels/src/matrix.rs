@@ -276,6 +276,9 @@ mod allowlist {
 }
 
 mod approval_args;
+#[cfg(test)]
+mod approval_method_tests;
+mod approval_poll;
 mod device_check;
 #[cfg(test)]
 mod inbound_trust_tests;
@@ -305,6 +308,7 @@ mod approval {
     #[derive(Default)]
     pub(super) struct State {
         pub pending: HashMap<String, Pending>,
+        pub answer_ids: super::approval_poll::AnswerIds,
         retired: VecDeque<String>,
     }
 
@@ -561,7 +565,7 @@ mod approval {
         } else if !super::allowlist::room_allowed_static(policy.allowed_rooms, room_id) {
             Some("room_not_allowed")
         } else if !policy.reactions_admitted {
-            Some("device_unverifiable")
+            Some("reactions_not_admitted")
         } else {
             None
         };
@@ -2619,7 +2623,7 @@ mod inbound {
     pub(super) fn register_event_handlers(
         client: &Client,
         ctx: &HandlerCtx,
-    ) -> [matrix_sdk::event_handler::EventHandlerDropGuard; 4] {
+    ) -> [matrix_sdk::event_handler::EventHandlerDropGuard; 5] {
         let handler_ctx = ctx.clone();
         let message_handler = client.add_event_handler(
             move |ev: OriginalSyncRoomMessageEvent,
@@ -2702,7 +2706,13 @@ mod inbound {
             });
         let invite_guard = client.event_handler_drop_guard(invite_handler);
 
-        [message_guard, encrypted_guard, reaction_guard, invite_guard]
+        [
+            message_guard,
+            encrypted_guard,
+            reaction_guard,
+            invite_guard,
+            super::approval_poll::add_vote_handler(client, ctx),
+        ]
     }
 
     pub(super) async fn run_sync_loop(client: Client, ctx: HandlerCtx) -> anyhow::Result<()> {
@@ -6894,7 +6904,12 @@ impl Channel for MatrixChannel {
         );
 
         let send_msg = approval::build_prompt_message(prompt, recipient, request.thread_ts.clone());
-        let send_result = if strict_session_prompt_approval {
+        // A strict prompt keeps its literal text, so it is never a poll; typed replies answer it.
+        let as_poll = !strict_session_prompt_approval && approval_poll::enabled(&self.config);
+        let send_result = if as_poll {
+            self.post_approval_poll(client, &room_id, &token, &registration, request)
+                .await
+        } else if strict_session_prompt_approval {
             // The proposed text is approval data, not an outbound instruction:
             // bypass marker expansion, Markdown rendering and body truncation.
             async {
@@ -6965,6 +6980,10 @@ impl Channel for MatrixChannel {
             }
         })
         .await;
+        let answer = result.as_ref().ok().and_then(|reply| reply.as_ref().ok());
+        if as_poll {
+            self.close_approval_poll(client, room_id, event_id, answer);
+        }
         // Only the first arm is an operator decision; the other two are the
         // runtime denying because nobody replied, and must say so.
         match result {
@@ -14295,6 +14314,7 @@ mod tests {
                 password: password.map(String::from),
                 approval_timeout_secs: 300,
                 approval_typed_instructions: true,
+                approval_method: Default::default(),
                 reply_in_thread: true,
                 session_scope: zeroclaw_config::schema::MatrixSessionScope::default(),
                 ack_reactions: Some(true),
