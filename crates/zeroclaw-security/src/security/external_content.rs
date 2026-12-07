@@ -2,6 +2,7 @@
 
 use regex::Regex;
 use std::sync::OnceLock;
+use unicode_normalization::UnicodeNormalization;
 
 use super::leak_detector::{LeakDetector, LeakResult};
 use super::prompt_guard::{GuardAction, GuardResult, PromptGuard};
@@ -85,7 +86,7 @@ impl ContentSafety {
 }
 
 pub fn sanitize_untrusted(content: &str) -> String {
-    let folded = fold_untrusted(content);
+    let folded: String = fold_untrusted(content).nfkc().collect();
     let marker_sanitized = marker_regex()
         .replace_all(&folded, "[[MARKER_SANITIZED]]")
         .to_string();
