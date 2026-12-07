@@ -7,6 +7,10 @@ use super::leak_detector::{LeakDetector, LeakResult};
 use super::prompt_guard::{GuardAction, GuardResult, PromptGuard};
 use zeroclaw_config::schema::SopConfig;
 
+mod invisible;
+#[cfg(test)]
+mod unicode_tests;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScanOutcome {
     Safe,
@@ -177,7 +181,7 @@ fn fold_untrusted(content: &str) -> String {
     content
         .chars()
         .filter_map(|ch| match ch {
-            '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{00ad}' => None,
+            ch if invisible::is_invisible_format_char(ch) => None,
             ch if ch.is_control() && !matches!(ch, '\n' | '\r' | '\t') => None,
             '＜' => Some('<'),
             '＞' => Some('>'),
