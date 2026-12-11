@@ -284,6 +284,7 @@ mod device_check;
 #[cfg(test)]
 mod inbound_trust_tests;
 mod reply_fallback;
+mod sent_id;
 
 // ─── approval ──────────────────────────────────────────────────────────────
 mod approval {
@@ -5678,6 +5679,11 @@ impl Channel for MatrixChannel {
                 .await;
         }
         Ok(())
+    }
+
+    async fn send_returning_id(&self, message: &SendMessage) -> Result<Option<String>> {
+        let event_id = self.send_returning_event_id(message).await?;
+        Ok(Some(event_id.to_string()))
     }
 
     async fn send_final(&self, message: &SendMessage) -> Result<()> {

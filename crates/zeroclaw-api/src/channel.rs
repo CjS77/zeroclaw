@@ -954,6 +954,15 @@ pub trait Channel: Send + Sync + crate::attribution::Attributable {
         self.send(message).await
     }
 
+    /// Send a message as [`Channel::send`] does, and return the platform's id
+    /// for the sent message when the channel knows it (for Matrix, the event id).
+    ///
+    /// # Errors
+    /// As [`Channel::send`].
+    async fn send_returning_id(&self, message: &SendMessage) -> anyhow::Result<Option<String>> {
+        self.send(message).await.map(|()| None)
+    }
+
     /// Start listening for incoming messages (long-running)
     async fn listen(&self, tx: tokio::sync::mpsc::Sender<ChannelMessage>) -> anyhow::Result<()>;
 
