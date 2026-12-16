@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use zeroclaw_api::decision::{Answers, DecisionModel, Question};
 
+mod headers;
+
 const DECISION_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// HTTP client for any `/v1/systemone` endpoint. Point `base_url` at
@@ -16,6 +18,7 @@ pub struct SystemOneClient {
     endpoint: String,
     model: String,
     api_key: Option<String>,
+    headers: reqwest::header::HeaderMap,
 }
 
 impl SystemOneClient {
@@ -30,6 +33,7 @@ impl SystemOneClient {
             endpoint: format!("{}/v1/systemone", base_url.trim_end_matches('/')),
             model: model.to_string(),
             api_key: api_key.filter(|k| !k.is_empty()),
+            headers: reqwest::header::HeaderMap::new(),
         })
     }
 }
@@ -42,7 +46,11 @@ impl DecisionModel for SystemOneClient {
 
     async fn ask(&self, state: Value, questions: BTreeMap<String, Question>) -> Result<Answers> {
         let body = json!({ "model": self.model, "state": state, "questions": questions });
-        let mut request = self.http.post(&self.endpoint).json(&body);
+        let mut request = self
+            .http
+            .post(&self.endpoint)
+            .headers(self.headers.clone())
+            .json(&body);
         if let Some(key) = &self.api_key {
             request = request.bearer_auth(key);
         }
