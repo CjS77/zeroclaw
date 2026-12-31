@@ -836,8 +836,13 @@ impl McpServer {
                     if error.is::<InteractiveAuthorizationRequired>() {
                         return Err(error);
                     }
+                    // A server's HTTP refusal is shown; any other cause stays in the chain.
+                    let refusal = error
+                        .downcast_ref::<crate::mcp_transport::McpHttpStatus>()
+                        .map(|status| format!(": {status}"))
+                        .unwrap_or_default();
                     return Err(error).with_context(|| {
-                        format!("MCP server `{server_name}` error during {operation}")
+                        format!("MCP server `{server_name}` error during {operation}{refusal}")
                     });
                 }
             }

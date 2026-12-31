@@ -22,6 +22,8 @@ use crate::mcp_oauth::challenge::pick_bearer_challenge;
 use crate::mcp_protocol::{JsonRpcRequest, JsonRpcResponse};
 use zeroclaw_config::schema::{McpServerConfig, McpTransport};
 
+mod refusal;
+
 /// Maximum bytes for a single JSON-RPC response.
 /// MCP methods whose calls are read-only by protocol contract, so an OAuth
 /// 401 may be retried exactly once after a token refresh. Everything else
@@ -232,9 +234,11 @@ fn build_remote_http_client(
 
 // ── Transport Errors ───────────────────────────────────────────────────────
 
+/// A non-success HTTP answer: its status, then the server's JSON-RPC error as
+/// [`refusal::jsonrpc_error`] reads it.
 #[derive(Debug, thiserror::Error)]
-#[error("MCP server returned HTTP {0}")]
-pub(crate) struct McpHttpStatus(pub(crate) reqwest::StatusCode);
+#[error("MCP server returned HTTP {0}{1}")]
+pub(crate) struct McpHttpStatus(pub(crate) reqwest::StatusCode, String);
 
 /// Transport-level failures that require reconnecting and re-running the MCP
 /// handshake. The client may retry only when the request is known not to have
@@ -1457,7 +1461,8 @@ impl SharedMcpTransportConn for HttpTransport {
                 .into());
             }
             lifecycle.mark_completed();
-            return Err(McpHttpStatus(status).into());
+            let error = refusal::jsonrpc_error(resp, self.max_response_bytes).await;
+            return Err(McpHttpStatus(status, error).into());
         }
 
         self.update_session_id_from_headers(resp.headers());
